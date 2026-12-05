@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+python-multipart
+Pillow
+json-repair
+qwen-vl-utils
+accelerate
+transformers==5.24.0
+# Install a CUDA-enabled PyTorch build appropriate to the GPU separately.
+# Original benchmark: torch 2.14.1+cu130.

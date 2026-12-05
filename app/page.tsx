@@ -1,10 +1,15 @@
-
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { analyzeLabel, type AnalysisResult, type DietaryRequirement } from "./lib/analyze";
 
 type Approach = "A" | "B" | "C";
-type Status = "Suitable" | "Not Suitable" | "Unclear";
+
+function supportedRequirement(value: string): DietaryRequirement | null {
+  if (value === "gluten") return "gluten_free";
+  if (value === "vegan" || value === "vegetarian") return value;
+  return null;
+}
 
 const requirements = [
   { value: "peanut", label: "Peanut allergy" },
@@ -17,7 +22,7 @@ const requirements = [
   { value: "no-added-sugar", label: "No added sugar" },
 ];
 
-const approaches = [
+const approaches: { value: Approach; name: string; description: string }[] = [
   {
     value: "A",
     name: "End-to-End VLM",
@@ -35,17 +40,28 @@ const approaches = [
   },
 ];
 
-function ResultCard({ approach }: { approach: Approach }) {
-  const details = approaches.find((item) => item.value === approach)!;
+function ResultCard({ result }: { result: AnalysisResult }) {
+  const details = approaches.find((item) => item.value === result.architecture)!;
+  const failed = result.inference_status === "Failed";
+  const decision = failed ? "Analysis failed" : result.decision;
+  const decisionColor = failed || decision === "Not suitable"
+    ? "text-red-700"
+    : decision === "Suitable"
+      ? "text-green-700"
+      : "text-amber-700";
+  const ruleId = result.details?.rule_id;
+  const fallbackUsed = result.details?.fallback_used;
 
   return (
     <div className="rounded-xl border border-gray-200 bg-white p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold text-gray-900">
-          Approach {approach}: {details.name}
+          Approach {result.architecture}: {details.name}
         </h3>
-        <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-medium text-amber-800">
-          Demo
+        <span className={`rounded-full px-3 py-1 text-xs font-medium ${
+          failed ? "bg-red-100 text-red-800" : "bg-green-100 text-green-800"
+        }`}>
+          {failed ? "Inference failed" : "Inference complete"}
         </span>
       </div>
 
@@ -57,29 +73,47 @@ function ResultCard({ approach }: { approach: Approach }) {
         <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
           Result
         </p>
-        <p className="mt-1 text-xl font-bold text-amber-700">
-          Unclear
+        <p className={`mt-1 text-xl font-bold ${decisionColor}`}>
+          {decision}
         </p>
+        {failed && (
+          <p className="mt-2 text-sm text-red-700">
+            No reliable dietary decision was produced. Please try again.
+          </p>
+        )}
       </div>
 
       <div className="mt-5">
-        <h4 className="font-medium text-gray-900">
-          Explanation
-        </h4>
+        <h4 className="font-medium text-gray-900">Explanation</h4>
         <p className="mt-2 text-sm leading-6 text-gray-600">
-          This is a demonstration result. The actual model
-          has not analyzed this food label yet. Connect the
-          backend to generate a real dietary assessment.
+          {result.explanation || "No explanation returned."}
         </p>
       </div>
 
       <div className="mt-5">
-        <h4 className="font-medium text-gray-900">
-          Supporting Evidence
-        </h4>
-        <p className="mt-2 rounded-lg bg-gray-50 p-3 text-sm text-gray-500">
-          Evidence extracted from the food label will appear here.
-        </p>
+        <h4 className="font-medium text-gray-900">Supporting Evidence</h4>
+        {!failed && result.evidence.length > 0 ? (
+          <ul className="mt-2 list-disc space-y-1 rounded-lg bg-gray-50 py-3 pl-8 pr-3 text-sm text-gray-600">
+            {result.evidence.map((item, index) => (
+              <li key={index}>{item}</li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-2 rounded-lg bg-gray-50 p-3 text-sm text-gray-500">
+            {failed ? "Evidence not displayed because inference failed." : "No supporting evidence was returned."}
+          </p>
+        )}
+      </div>
+
+      <div className="mt-5 border-t border-gray-200 pt-4 text-xs leading-6 text-gray-500">
+        <p>Inference time: {result.inference_time_seconds.toFixed(2)} s</p>
+        <p>Model: {result.model_id}</p>
+        {result.architecture === "C" && typeof ruleId === "string" && (
+          <p>Rule: {ruleId}</p>
+        )}
+        {result.architecture === "C" && typeof fallbackUsed === "boolean" && (
+          <p>LLM fallback: {fallbackUsed ? "Used" : "Not used"}</p>
+        )}
       </div>
     </div>
   );
@@ -87,67 +121,71 @@ function ResultCard({ approach }: { approach: Approach }) {
 
 export default function Home() {
   const [image, setImage] = useState<string | null>(null);
-  const [fileName, setFileName] = useState("");
+  const [imageFile, setImageFile] = useState<File | null>(null);
   const [requirement, setRequirement] = useState("");
-  const [approach, setApproach] = useState("compare");
-  const [showResults, setShowResults] = useState(false);
+  const [approach, setApproach] = useState<Approach | "compare">("A");
+  const [result, setResult] = useState<AnalysisResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [uploadError, setUploadError] = useState("");
   const [error, setError] = useState("");
 
-  function handleImageUpload(
-    event: React.ChangeEvent<HTMLInputElement>
-  ) {
-    const file = event.target.files?.[0];
+  useEffect(() => {
+    return () => {
+      if (image) URL.revokeObjectURL(image);
+    };
+  }, [image]);
 
-    if (!file) return;
+  function handleImageUpload(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file || loading) return;
 
     if (!["image/jpeg", "image/png"].includes(file.type)) {
-      setError("Please upload a JPG, JPEG, or PNG image.");
+      setUploadError("Please upload a JPG, JPEG, or PNG image.");
       event.target.value = "";
       return;
     }
-
-    if (file.size > 10 * 1024 * 1024) {
-      setError("Please upload an image smaller than 10 MB.");
+    if (file.size === 0 || file.size > 10 * 1024 * 1024) {
+      setUploadError("Please upload a nonempty image of at most 10 MB.");
       event.target.value = "";
       return;
     }
-
-    if (image) {
-      URL.revokeObjectURL(image);
-    }
-
     setImage(URL.createObjectURL(file));
-    setFileName(file.name);
-    setShowResults(false);
+    setImageFile(file);
+    setResult(null);
+    setUploadError("");
     setError("");
   }
 
-  function handleAnalyze() {
-    if (!image || !requirement) return;
-    setShowResults(true);
+  async function handleAnalyze() {
+    const normalizedRequirement = supportedRequirement(requirement);
+    if (!imageFile || !normalizedRequirement || loading || (approach !== "A" && approach !== "C")) return;
+
+    setLoading(true);
+    setResult(null);
+    setError("");
+    try {
+      const response = await analyzeLabel(imageFile, normalizedRequirement, approach);
+      setResult(response);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to analyze the food label.");
+    } finally {
+      setLoading(false);
+    }
   }
 
   function handleReset() {
-    if (image) {
-      URL.revokeObjectURL(image);
-    }
-
+    if (loading) return;
     setImage(null);
-    setFileName("");
+    setImageFile(null);
     setRequirement("");
-    setApproach("compare");
-    setShowResults(false);
+    setApproach("A");
+    setResult(null);
+    setUploadError("");
     setError("");
   }
 
-  const selectedRequirement = requirements.find(
-    (item) => item.value === requirement
-  );
-
-  const selectedApproaches: Approach[] =
-    approach === "compare"
-      ? ["A", "B", "C"]
-      : [approach as Approach];
+  const selectedRequirement = requirements.find((item) => item.value === requirement);
+  const canAnalyze = Boolean(imageFile && supportedRequirement(requirement) && (approach === "A" || approach === "C") && !loading);
 
   return (
     <main className="min-h-screen bg-gray-50">
@@ -178,7 +216,7 @@ export default function Home() {
           </p>
 
           <h2 className="text-4xl font-bold tracking-tight text-gray-900 sm:text-5xl">
-            Know what's in your food.
+            Know what&apos;s in your food.
           </h2>
 
           <p className="mt-4 max-w-xl leading-7 text-gray-600">
@@ -198,7 +236,7 @@ export default function Home() {
               Upload your food label
             </h3>
             <p className="mt-1 text-sm text-gray-500">
-              Upload a clear picture of the ingredients or nutrition label.
+              Upload a clear picture of the ingredient list, including any allergen or precautionary statements.
             </p>
           </div>
 
@@ -220,6 +258,7 @@ export default function Home() {
                 type="file"
                 accept="image/jpeg,image/png"
                 onChange={handleImageUpload}
+                disabled={loading}
                 className="hidden"
               />
             </label>
@@ -231,18 +270,20 @@ export default function Home() {
                     Uploaded image
                   </p>
                   <p className="truncate text-xs text-gray-500">
-                    {fileName}
+                    {imageFile?.name}
                   </p>
                 </div>
 
                 <button
                   onClick={handleReset}
-                  className="shrink-0 text-sm font-medium text-red-600 hover:text-red-800"
+                  disabled={loading}
+                  className="shrink-0 disabled:opacity-50 text-sm font-medium text-red-600 hover:text-red-800"
                 >
                   Remove
                 </button>
               </div>
 
+              {/* eslint-disable-next-line @next/next/no-img-element -- Local uploaded blob preview. */}
               <img
                 src={image}
                 alt="Uploaded food label"
@@ -255,8 +296,8 @@ export default function Home() {
             </div>
           )}
 
-          {error && (
-            <p className="mt-3 text-sm text-red-600">{error}</p>
+          {uploadError && (
+            <p role="alert" className="mt-3 text-sm text-red-600">{uploadError}</p>
           )}
         </section>
 
@@ -276,16 +317,18 @@ export default function Home() {
 
           <select
             value={requirement}
+            disabled={loading}
             onChange={(event) => {
               setRequirement(event.target.value);
-              setShowResults(false);
+              setResult(null);
+              setError("");
             }}
             className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-gray-800 outline-none focus:border-green-600 focus:ring-2 focus:ring-green-100"
           >
             <option value="">Choose a requirement</option>
             {requirements.map((item) => (
-              <option key={item.value} value={item.value}>
-                {item.label}
+              <option key={item.value} value={item.value} disabled={!supportedRequirement(item.value)}>
+                {item.label}{!supportedRequirement(item.value) ? " (not supported yet)" : ""}
               </option>
             ))}
           </select>
@@ -302,7 +345,7 @@ export default function Home() {
           </h3>
 
           <p className="mb-4 mt-1 text-sm text-gray-500">
-            Select one method or compare all three.
+            Approaches A and C are available. Approach B and comparison mode are pending integration.
           </p>
 
           <div className="space-y-3">
@@ -312,9 +355,11 @@ export default function Home() {
                 name="approach"
                 value="compare"
                 checked={approach === "compare"}
+                disabled
                 onChange={() => {
                   setApproach("compare");
-                  setShowResults(false);
+                  setResult(null);
+                  setError("");
                 }}
                 className="mt-1 accent-green-700"
               />
@@ -323,7 +368,7 @@ export default function Home() {
                   Compare all three approaches
                 </p>
                 <p className="mt-1 text-sm text-gray-500">
-                  View A, B, and C side by side.
+                  View A, B, and C side by side (pending integration).
                 </p>
               </div>
             </label>
@@ -338,9 +383,11 @@ export default function Home() {
                   name="approach"
                   value={item.value}
                   checked={approach === item.value}
+                  disabled={loading || item.value === "B"}
                   onChange={() => {
                     setApproach(item.value);
-                    setShowResults(false);
+                    setResult(null);
+                    setError("");
                   }}
                   className="mt-1 accent-green-700"
                 />
@@ -350,7 +397,7 @@ export default function Home() {
                     Approach {item.value}: {item.name}
                   </p>
                   <p className="mt-1 text-sm text-gray-500">
-                    {item.description}
+                    {item.description}{item.value === "B" ? " (pending integration)" : ""}
                   </p>
                 </div>
               </label>
@@ -361,10 +408,11 @@ export default function Home() {
         {/* Analyze */}
         <button
           onClick={handleAnalyze}
-          disabled={!image || !requirement}
+          disabled={!canAnalyze}
+          aria-busy={loading}
           className="mt-8 w-full rounded-xl bg-green-800 px-6 py-4 font-semibold text-white shadow-sm transition hover:bg-green-900 disabled:cursor-not-allowed disabled:bg-gray-300"
         >
-          Analyze Food Label →
+          {loading ? "Analyzing Food Label…" : "Analyze Food Label →"}
         </button>
 
         {!image || !requirement ? (
@@ -373,8 +421,17 @@ export default function Home() {
           </p>
         ) : null}
 
+        {loading && (
+          <p role="status" className="mt-3 text-center text-sm text-green-800">
+            Running Approach {approach}. Analysis may take a minute or longer.
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>
+        )}
+
         {/* Results */}
-        {showResults && (
+        {result && (
           <section className="mt-12">
             <div className="mb-6">
               <span className="text-sm font-medium text-green-700">
@@ -392,19 +449,15 @@ export default function Home() {
 
             <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 p-4">
               <p className="font-semibold text-amber-900">
-                Demonstration mode
+                Research prototype
               </p>
               <p className="mt-1 text-sm leading-6 text-amber-800">
-                These are placeholder results to demonstrate
-                the interface. The actual OCR and AI models
-                are not connected yet.
+                AI-generated assessments may be incorrect or incomplete. Verify the original label and manufacturer information. Do not use this result as a food safety guarantee.
               </p>
             </div>
 
             <div className="space-y-5">
-              {selectedApproaches.map((item) => (
-                <ResultCard key={item} approach={item} />
-              ))}
+              <ResultCard result={result} />
             </div>
 
             {/* Original Image */}
@@ -415,10 +468,10 @@ export default function Home() {
                 </h3>
 
                 <p className="mt-1 text-sm text-gray-500">
-                  Evidence highlighting will be displayed here
-                  once the OCR backend is connected.
+                  Review the original image alongside the model evidence. OCR evidence highlighting is pending integration.
                 </p>
 
+                {/* eslint-disable-next-line @next/next/no-img-element -- Local uploaded blob preview. */}
                 <img
                   src={image}
                   alt="Original food label"
