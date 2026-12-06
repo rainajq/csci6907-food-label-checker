@@ -1,4 +1,4 @@
-# LabelLens — Architecture A and C Deployment
+# LabelLens — Architecture A, B and C Deployment
 
 ## Overview
 
@@ -12,7 +12,11 @@ End-to-End Vision-Language Model.
 Structured VLM extraction, ingredient knowledge base,
 deterministic dietary rules and controlled LLM fallback.
 
-Both architectures share Qwen3-VL-4B-Instruct.
+### Architecture B
+Tesseract OCR followed by text-only LLM inference,
+with word-level bounding boxes and confidence scores.
+
+All three architectures share Qwen3-VL-4B-Instruct.
 
 ## Validated Environment
 
@@ -73,7 +77,7 @@ Allocate a named L4 runtime:
 
 Restore the verified deployment backup:
 
-    bash scripts/restore-colab-backend.sh /path/to/labellens_deployment_backup.zip
+    bash scripts/restore-colab-backend.sh /path/to/labellens_deployment_abc_final.zip
 
 Start the backend:
 
@@ -98,7 +102,7 @@ Multipart form fields:
 
 - image: JPEG or PNG, maximum 10 MiB
 - requirement: vegan, vegetarian or gluten_free
-- approach: A or C
+- approach: A, B or C
 
 Response fields:
 
@@ -122,31 +126,24 @@ Supported decisions:
 Technical inference failures must be distinguished
 from legitimate uncertain dietary decisions.
 
-## Architecture B Integration
+## Integrated Architecture B
 
-Architecture B and three-way comparison are reserved
-for subsequent integration.
+Architecture B and three-way comparison are integrated.
 
-Relevant frontend files:
+- Tesseract performs OCR.
+- Qwen processes the extracted text.
+- Word-level coordinates and confidence scores are displayed.
+- The response parser handles supported evidence-string
+  formatting errors without changing the A and C parsers.
+- Missing ingredient evidence can result in Uncertain.
+- Technical failures remain distinct from dietary uncertainty.
 
-- app/page.tsx
-- app/lib/analyze.ts
-- app/api/analyze/route.ts
-
-Relevant backend files:
-
-- backend/main.py
-- backend/service.py
-- backend/inference.py
-- backend/rules.py
-- backend/model_loader.py
-
-Architecture B can extend the existing API contract
-while preserving the A and C execution pipelines.
+Comparison mode submits individual requests for A, B and C.
+Backend inference is serialized through a shared lock.
 
 ## Validation Completed
 
-- Seven automated backend tests passed.
+- Ten automated backend tests passed.
 - Architecture A live API inference passed.
 - Architecture C live API inference passed.
 - Windows-to-Colab SSH port forwarding verified.
@@ -156,8 +153,9 @@ while preserving the A and C execution pipelines.
 - Suitable and Uncertain decisions demonstrated.
 - TypeScript and ESLint validation passed.
 
-The reusable deployment scripts have been syntax checked
-but have not yet been independently execution-tested.
+Recovery and startup were successfully execution-tested.
+The final corrected archive has passed integrity validation,
+but recovery from this exact archive remains untested.
 
 ## Limitations
 
@@ -171,3 +169,37 @@ Colab sessions are temporary and consume compute units.
 
 Runtime assets are distributed separately pending
 verification of third-party licensing and provenance.
+
+## Final Integrated Deployment
+
+Archive: labellens_deployment_abc_final.zip
+
+Shared Drive directory: Food_Label_Checker/Deployment/
+
+SHA256:
+732aab0cc3132f458065ddc75ef12a5ff3e372c6d061ec886085667ae9cbe4ca
+
+Additional dependencies:
+- Tesseract OCR
+- English Tesseract language data
+- PyTesseract
+
+Transformers remains pinned to 5.24.0.
+
+## Final Integration Validation
+
+- All ten automated backend tests passed.
+- Live inference through A, B and C succeeded.
+- Three-way comparison succeeded.
+- Architecture B evidence-formatting failure resolved.
+- Architecture A and C regression tests passed.
+
+These are functional validation results, not benchmark
+accuracy measurements.
+
+## SSH Host-Key Changes
+
+A replacement Colab runtime may have a different SSH host key.
+Verify the new fingerprint through the authenticated Colab
+kernel before replacing the previous known-host entry.
+Do not disable SSH host-key verification.

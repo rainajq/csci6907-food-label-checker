@@ -8,7 +8,7 @@ SESSION="labellens"
 
 BACKUP="${1:-}"
 
-EXPECTED_SHA="dd9ebdb3c0632209c4121b8df22c1a966a1d347eacb3183fd10de148342d6d1f"
+EXPECTED_SHA="732aab0cc3132f458065ddc75ef12a5ff3e372c6d061ec886085667ae9cbe4ca"
 
 echo "================================================="
 echo "LABELLENS COLAB BACKEND RECOVERY"
@@ -67,7 +67,7 @@ ssh \
 
     echo "=== VERIFYING CHECKSUM ==="
 
-    echo "dd9ebdb3c0632209c4121b8df22c1a966a1d347eacb3183fd10de148342d6d1f  /tmp/labellens_deployment_backup.zip" | sha256sum -c -
+    echo "732aab0cc3132f458065ddc75ef12a5ff3e372c6d061ec886085667ae9cbe4ca  /tmp/labellens_deployment_backup.zip" | sha256sum -c -
 
     echo "=== RESTORING BACKEND ==="
 
@@ -82,6 +82,11 @@ ssh \
     echo "=== VERIFYING GPU CONFIGURATION ==="
 
     python3 -c "import torch; assert torch.cuda.is_available(); assert torch.cuda.is_bf16_supported(); assert torch.__version__ == \"2.14.1+cu130\"; print(torch.cuda.get_device_name(0))"
+
+    echo "=== INSTALLING TESSERACT OCR ==="
+
+    apt-get update -qq
+    apt-get install -y tesseract-ocr tesseract-ocr-eng
 
     echo "=== INSTALLING DEPENDENCIES ==="
 

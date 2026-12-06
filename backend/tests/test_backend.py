@@ -85,7 +85,9 @@ class BackendTests(unittest.TestCase):
             r = client.post("/analyze", files=file, data={"approach":"A","requirement":"gluten"})
             self.assertEqual(r.status_code,200)
             self.assertEqual(mock.call_args.args[1:],("gluten_free","A"))
-            self.assertEqual(client.post("/analyze", files=file, data={"approach":"B","requirement":"vegan"}).status_code,422)
+            r = client.post("/analyze", files=file, data={"approach":"B","requirement":"vegan"})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(mock.call_args.args[1:], ("vegan", "B"))
             self.assertEqual(client.post("/analyze", files=file, data={"approach":"A","requirement":"peanut"}).status_code,422)
             self.assertEqual(client.post("/analyze", files={"image":("bad.png",b"not an image","image/png")}, data={"approach":"C","requirement":"vegan"}).status_code,400)
 

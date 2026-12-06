@@ -1,8 +1,55 @@
 import time
+import json
+import re
 
 from . import inference
 from .config import DIETARY_REQUIREMENTS
 from .ocr import extract_text
+
+
+
+def parse_b_response(raw_response, ocr_text):
+    # Preserve the original strict parser.
+    try:
+        return inference.parse_architecture_a_response(raw_response)
+
+    except ValueError as error:
+        if str(error) != "Evidence must be a list.":
+            raise
+
+        cleaned = re.sub(
+            r"^```(?:json)?\s*", "",
+            raw_response.strip(), flags=re.IGNORECASE
+        )
+        cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+
+        parsed = json.loads(cleaned)
+        evidence = parsed.get("evidence")
+
+        if not isinstance(evidence, str):
+            raise
+
+        evidence = evidence.strip()
+
+        if evidence and evidence in ocr_text:
+            parsed["evidence"] = [evidence]
+
+        elif str(parsed.get("decision", "")).strip().lower() in (
+            "uncertain", "unclear"
+        ):
+            # Do not present a generated explanation as label evidence.
+            parsed["evidence"] = []
+
+        else:
+            raise
+
+        result = inference.parse_architecture_a_response(
+            json.dumps(parsed)
+        )
+
+        result["parse_method"] = "b_evidence_string_normalized"
+
+        return result
 
 
 def run_architecture_b(product_id, image_path, requirement):
@@ -41,6 +88,12 @@ def run_architecture_b(product_id, image_path, requirement):
         inference.initialize()
         prompt = inference.build_architecture_b_prompt(
             result["ocr_text"], requirement
+        )
+
+        prompt += (
+            "\\nEvidence must be a JSON array of strings. "
+            "Use an empty array [] if no exact supporting quotation exists. "
+            "Never return evidence as a single string."
         )
 
         messages = [
@@ -88,7 +141,9 @@ def run_architecture_b(product_id, image_path, requirement):
         )[0]
 
         result["raw_response"] = raw_response
-        result.update(inference.parse_architecture_a_response(raw_response))
+        result.update(
+            parse_b_response(raw_response, result["ocr_text"])
+        )
         result["inference_status"] = "Success"
 
     except Exception as error:

@@ -78,6 +78,7 @@ print("[OK] Shared Qwen model loaded.")
 print("GPU:", torch.cuda.get_device_name(0))
 print("Loading time:", round(time.perf_counter() - start, 2))
 print("[OK] Architecture A available.")
+print("[OK] Architecture B available.")
 print("[OK] Architecture C available.")
 
 uvicorn.run(
