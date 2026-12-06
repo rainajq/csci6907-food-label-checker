@@ -8,7 +8,7 @@ const SUPPORTED_REQUIREMENTS = new Set([
   "gluten_free",
 ]);
 
-const SUPPORTED_APPROACHES = new Set(["A", "C"]);
+const SUPPORTED_APPROACHES = new Set(["A", "B", "C"]);
 
 function errorResponse(message: string, status: number) {
   return Response.json(
@@ -85,7 +85,7 @@ export async function POST(request: Request) {
 
   if (!SUPPORTED_REQUIREMENTS.has(requirement)) {
     return errorResponse(
-      "This dietary requirement is not supported by Approaches A and C.",
+      "This dietary requirement is not supported.",
       400
     );
   }
@@ -101,10 +101,10 @@ export async function POST(request: Request) {
 
   const approach = rawApproach.trim().toUpperCase();
 
-  // Reserved for teammate integration.
-  if (approach === "B" || approach === "COMPARE") {
+  // Comparison functionality is not integrated yet.
+  if (approach === "COMPARE") {
     return errorResponse(
-      "This architecture is pending integration.",
+      "Comparison functionality is pending integration.",
       501
     );
   }

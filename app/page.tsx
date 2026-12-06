@@ -52,6 +52,14 @@ function ResultCard({ result }: { result: AnalysisResult }) {
   const ruleId = result.details?.rule_id;
   const fallbackUsed = result.details?.fallback_used;
 
+  const ocrText = result.architecture === "B"
+    ? result.details?.ocr_text
+    : undefined;
+
+  const wordBoxes = result.architecture === "B"
+    ? result.details?.word_boxes
+    : undefined;
+
   return (
     <div className="rounded-xl border border-gray-200 bg-white p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -90,6 +98,49 @@ function ResultCard({ result }: { result: AnalysisResult }) {
         </p>
       </div>
 
+        {result.architecture === "B" && (
+          <div className="mt-5">
+            <h4 className="font-medium text-gray-900">OCR Extracted Text</h4>
+            <p className="mt-2 whitespace-pre-wrap rounded-lg bg-gray-50 p-3 text-sm text-gray-700">
+              {typeof ocrText === "string" && ocrText
+                ? ocrText
+                : "No readable text was detected."}
+            </p>
+
+            <h4 className="mt-4 font-medium text-gray-900">
+              OCR Word Boxes ({wordBoxes?.length ?? 0})
+            </h4>
+            {wordBoxes && wordBoxes.length > 0 ? (
+              <div className="mt-2 max-h-60 overflow-auto rounded-lg border border-gray-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 bg-gray-100">
+                    <tr>
+                      <th className="p-2">Word</th>
+                      <th className="p-2">Confidence</th>
+                      <th className="p-2">Position</th>
+                      <th className="p-2">Size</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {wordBoxes.map((word, index) => (
+                      <tr key={index} className="border-t border-gray-100">
+                        <td className="p-2">{word.text}</td>
+                        <td className="p-2">{word.confidence.toFixed(0)}%</td>
+                        <td className="p-2">{word.left}, {word.top}</td>
+                        <td className="p-2">{word.width} × {word.height}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="mt-2 text-sm text-gray-500">
+                No word boxes were returned.
+              </p>
+            )}
+          </div>
+        )}
+
       <div className="mt-5">
         <h4 className="font-medium text-gray-900">Supporting Evidence</h4>
         {!failed && result.evidence.length > 0 ? (
@@ -124,7 +175,7 @@ export default function Home() {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [requirement, setRequirement] = useState("");
   const [approach, setApproach] = useState<Approach | "compare">("A");
-  const [result, setResult] = useState<AnalysisResult | null>(null);
+  const [results, setResults] = useState<AnalysisResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [error, setError] = useState("");
@@ -151,27 +202,53 @@ export default function Home() {
     }
     setImage(URL.createObjectURL(file));
     setImageFile(file);
-    setResult(null);
+    setResults([]);
     setUploadError("");
     setError("");
   }
 
   async function handleAnalyze() {
     const normalizedRequirement = supportedRequirement(requirement);
-    if (!imageFile || !normalizedRequirement || loading || (approach !== "A" && approach !== "C")) return;
+    if (!imageFile || !normalizedRequirement || loading) return;
 
     setLoading(true);
-    setResult(null);
+    setResults([]);
     setError("");
+
     try {
-      const response = await analyzeLabel(imageFile, normalizedRequirement, approach);
-      setResult(response);
+      const selectedApproaches: Approach[] =
+        approach === "compare" ? ["A", "B", "C"] : [approach];
+
+      const responses = await Promise.all(
+        selectedApproaches.map(async (item): Promise<AnalysisResult> => {
+          try {
+            return await analyzeLabel(imageFile, normalizedRequirement, item);
+          } catch (err) {
+            return {
+              architecture: item,
+              dietary_requirement: normalizedRequirement,
+              decision: null,
+              explanation: err instanceof Error ? err.message : "Analysis failed.",
+              evidence: [],
+              inference_status: "Failed",
+              inference_time_seconds: 0,
+              model_id: "Unavailable",
+              model_revision: "",
+              details: {
+                error: err instanceof Error ? err.message : "Analysis failed.",
+              },
+            };
+          }
+        })
+      );
+
+      setResults(responses);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to analyze the food label.");
     } finally {
       setLoading(false);
     }
-  }
+}
 
   function handleReset() {
     if (loading) return;
@@ -179,13 +256,13 @@ export default function Home() {
     setImageFile(null);
     setRequirement("");
     setApproach("A");
-    setResult(null);
+    setResults([]);
     setUploadError("");
     setError("");
   }
 
   const selectedRequirement = requirements.find((item) => item.value === requirement);
-  const canAnalyze = Boolean(imageFile && supportedRequirement(requirement) && (approach === "A" || approach === "C") && !loading);
+  const canAnalyze = Boolean(imageFile && supportedRequirement(requirement) && !loading);
 
   return (
     <main className="min-h-screen bg-gray-50">
@@ -320,7 +397,7 @@ export default function Home() {
             disabled={loading}
             onChange={(event) => {
               setRequirement(event.target.value);
-              setResult(null);
+              setResults([]);
               setError("");
             }}
             className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-gray-800 outline-none focus:border-green-600 focus:ring-2 focus:ring-green-100"
@@ -345,7 +422,7 @@ export default function Home() {
           </h3>
 
           <p className="mb-4 mt-1 text-sm text-gray-500">
-            Approaches A and C are available. Approach B and comparison mode are pending integration.
+            Choose between three different food-label analysis approaches.
           </p>
 
           <div className="space-y-3">
@@ -355,10 +432,9 @@ export default function Home() {
                 name="approach"
                 value="compare"
                 checked={approach === "compare"}
-                disabled
                 onChange={() => {
                   setApproach("compare");
-                  setResult(null);
+                  setResults([]);
                   setError("");
                 }}
                 className="mt-1 accent-green-700"
@@ -368,7 +444,7 @@ export default function Home() {
                   Compare all three approaches
                 </p>
                 <p className="mt-1 text-sm text-gray-500">
-                  View A, B, and C side by side (pending integration).
+                  Run all three approaches and compare their results side by side.
                 </p>
               </div>
             </label>
@@ -383,10 +459,10 @@ export default function Home() {
                   name="approach"
                   value={item.value}
                   checked={approach === item.value}
-                  disabled={loading || item.value === "B"}
+                  disabled={loading}
                   onChange={() => {
                     setApproach(item.value);
-                    setResult(null);
+                    setResults([]);
                     setError("");
                   }}
                   className="mt-1 accent-green-700"
@@ -397,7 +473,7 @@ export default function Home() {
                     Approach {item.value}: {item.name}
                   </p>
                   <p className="mt-1 text-sm text-gray-500">
-                    {item.description}{item.value === "B" ? " (pending integration)" : ""}
+                    {item.description}
                   </p>
                 </div>
               </label>
@@ -423,7 +499,9 @@ export default function Home() {
 
         {loading && (
           <p role="status" className="mt-3 text-center text-sm text-green-800">
-            Running Approach {approach}. Analysis may take a minute or longer.
+            {approach === "compare"
+            ? "Running all three approaches. This may take several minutes."
+            : `Running Approach ${approach}. Analysis may take a minute or longer.`}
           </p>
         )}
         {error && (
@@ -431,7 +509,7 @@ export default function Home() {
         )}
 
         {/* Results */}
-        {result && (
+        {results.length > 0 && (
           <section className="mt-12">
             <div className="mb-6">
               <span className="text-sm font-medium text-green-700">
@@ -457,7 +535,9 @@ export default function Home() {
             </div>
 
             <div className="space-y-5">
-              <ResultCard result={result} />
+              {results.map((item) => (
+                <ResultCard key={item.architecture} result={item} />
+              ))}
             </div>
 
             {/* Original Image */}

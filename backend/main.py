@@ -21,7 +21,7 @@ app = FastAPI(title="LabelLens Research Backend", lifespan=lifespan)
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "approaches": ["A", "C"],
+    return {"status": "ok", "approaches": ["A", "B", "C"],
             "requirements": ["vegan", "vegetarian", "gluten_free"],
             "model_loading": "on first analysis"}
 
@@ -29,7 +29,7 @@ def health():
 def analyze_label(
     image: UploadFile = File(...),
     requirement: Literal["vegan", "vegetarian", "gluten_free", "gluten"] = Form(...),
-    approach: Literal["A", "C"] = Form(...),
+    approach: Literal["A", "B", "C"] = Form(...),
 ):
     if image.content_type not in ("image/jpeg", "image/png"):
         raise HTTPException(415, "Upload a JPG or PNG image.")

@@ -7,6 +7,7 @@ from pathlib import Path
 from PIL import Image
 from .config import DIETARY_REQUIREMENTS, calculate_sha256, load_asset
 from .model_loader import load_model
+from .ocr import extract_text
 
 # Lazy import allows deterministic tests without GPU/model packages.
 def repair_json(*args, **kwargs):
@@ -17,6 +18,20 @@ _model_cfg = load_asset("config/shared_vlm_config.json")
 _a = load_asset("architecture_a/prompt_config.json")
 _c = load_asset("architecture_c/extraction_config.json")
 _f = load_asset("fallback/fallback_config.json")
+_b = {
+    "architecture_id": "B",
+    "prompt_version": "b_v1",
+    "system_prompt": (
+        "You are a food-label dietary classification assistant. "
+        "Assess only the supplied ingredient text and dietary requirement. "
+        "Do not assume missing ingredients or use outside knowledge. "
+        "Return valid JSON only."
+    ),
+    "generation_config": {
+    "max_new_tokens": 256,
+    "do_sample": False
+}
+}
 annotation_policy = load_asset("config/annotation_policy.json")
 MODEL_ID = _model_cfg["model_id"]
 MODEL_REVISION = _model_cfg["model_revision"]
@@ -84,6 +99,27 @@ def build_architecture_a_prompt(requirement):
     )
 
     return prompt
+
+
+def build_architecture_b_prompt(text, requirement):
+    if requirement not in DIETARY_REQUIREMENTS:
+        raise ValueError(f"Unsupported requirement: {requirement}")
+
+    requirement_name = A_REQUIREMENT_NAMES[requirement]
+
+    return (
+        f"Dietary requirement: {requirement_name}\n\n"
+        f"Ingredient text extracted using OCR:\n{text}\n\n"
+        "Determine whether the ingredients satisfy the dietary "
+        "requirement. Use only the supplied text. Do not assume "
+        "missing information. If the text is incomplete or ambiguous, "
+        "return Uncertain.\n\n"
+        'Return JSON with exactly these fields: '
+        '"decision", "explanation", and "evidence". '
+        'Decision must be Suitable, Not suitable, or Uncertain. '
+        "Evidence must contain exact quotations from the supplied text."
+    )
+
 
 
 def parse_architecture_a_response(raw_response):
@@ -1848,5 +1884,123 @@ def run_c_optimized_llm_fallback(task):
         timezone.utc
 
     ).isoformat()
+
+    return result
+
+
+
+def run_architecture_b(product_id, image_path, requirement):
+    if requirement not in DIETARY_REQUIREMENTS:
+        raise ValueError(f"Unsupported requirement: {requirement}")
+
+    start_time = time.perf_counter()
+
+    result = {
+        "architecture": "B",
+        "product_id": product_id,
+        "dietary_requirement": requirement,
+        "model_id": MODEL_ID,
+        "prompt_version": "b_v1",
+        "decision": None,
+        "explanation": None,
+        "evidence": [],
+        "word_boxes": [],
+        "ocr_text": "",
+        "raw_response": None,
+        "inference_status": "Failed",
+        "inference_time_seconds": None,
+        "generation_time_seconds": None,
+        "error": None
+    }
+
+    try:
+        # Extract text and word boxes using Tesseract.
+        ocr_result = extract_text(str(image_path))
+
+        result["ocr_text"] = ocr_result["text"]
+        result["word_boxes"] = ocr_result["word_boxes"]
+
+        # No readable text means the decision is Uncertain.
+        if not result["ocr_text"].strip():
+            result["decision"] = "Uncertain"
+            result["explanation"] = "No readable ingredient text was detected."
+            result["inference_status"] = "Success"
+            return result
+
+        # Build a text-only prompt.
+        prompt = build_architecture_b_prompt(
+            result["ocr_text"],
+            requirement
+        )
+
+        messages = [
+            {
+                "role": "system",
+                "content": [
+                    {"type": "text", "text": _b["system_prompt"]}
+                ]
+            },
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt}
+                ]
+            }
+        ]
+
+        text = processor.apply_chat_template(
+            messages,
+            tokenize=False,
+            add_generation_prompt=True
+        )
+
+        inputs = processor(
+            text=[text],
+            padding=True,
+            return_tensors="pt"
+        ).to(model.device)
+
+        # Run Qwen inference.
+        torch.cuda.synchronize()
+        generation_start = time.perf_counter()
+
+        with torch.inference_mode():
+            generated_ids = model.generate(
+                **inputs,
+                **_b["generation_config"]
+            )
+
+        torch.cuda.synchronize()
+        result["generation_time_seconds"] = round(
+            time.perf_counter() - generation_start, 4
+        )
+
+        trimmed_ids = [
+            output_ids[len(input_ids):]
+            for input_ids, output_ids in zip(
+                inputs.input_ids, generated_ids
+            )
+        ]
+
+        raw_response = processor.batch_decode(
+            trimmed_ids,
+            skip_special_tokens=True,
+            clean_up_tokenization_spaces=False
+        )[0]
+
+        result["raw_response"] = raw_response
+
+        # Reuse the existing response parser.
+        parsed = parse_architecture_a_response(raw_response)
+        result.update(parsed)
+        result["inference_status"] = "Success"
+
+    except Exception as error:
+        result["error"] = f"{type(error).__name__}: {error}"
+
+    finally:
+        result["inference_time_seconds"] = round(
+            time.perf_counter() - start_time, 4
+        )
 
     return result

@@ -2,7 +2,7 @@
 from threading import Lock
 from time import perf_counter
 from uuid import uuid4
-from . import inference, rules
+from . import inference, rules, architecture_b
 from .config import DIETARY_REQUIREMENTS
 
 _LOCK = Lock()
@@ -15,13 +15,13 @@ def _response(approach, requirement, decision, explanation, evidence, status, st
             "details": details}
 
 def analyze(image_path, requirement, approach):
-    if requirement not in DIETARY_REQUIREMENTS or approach not in ("A", "C"):
+    if requirement not in DIETARY_REQUIREMENTS or approach not in ("A", "B", "C"):
         raise ValueError("Unsupported approach or requirement.")
     with _LOCK:
-        inference.initialize()
         start = perf_counter()
         product_id = uuid4().hex
         if approach == "A":
+            inference.initialize()
             result = inference.run_architecture_a(product_id, image_path, requirement)
             original = result
             recovered = False
@@ -42,7 +42,30 @@ def analyze(image_path, requirement, approach):
                 {"recovery_attempted": recovered, "generated_tokens": result["generated_tokens"],
                  "generation_limit_reached": result["generation_limit_reached"],
                  "parse_method": result["parse_method"], "initial_inference_status": original["inference_status"]})
+        
+        if approach == "B":
+            result = architecture_b.run_architecture_b(
+                product_id, image_path, requirement
+            )
 
+            success = result["inference_status"] == "Success"
+
+            return _response(
+                "B",
+                requirement,
+                result["decision"] if success else "Uncertain",
+                result["explanation"] if success else "OCR or model inference failed.",
+                result["evidence"] if success else [],
+                result["inference_status"],
+                start,
+                {
+                    "ocr_text": result["ocr_text"],
+                    "word_boxes": result["word_boxes"],
+                    "error": result["error"],
+                    "raw_response": result.get("raw_response"),
+                },
+            )
+        inference.initialize()
         extraction = inference.run_architecture_c(product_id, image_path)
         decision = rules.run_c_finalized_rules(extraction, requirement)
         final = decision

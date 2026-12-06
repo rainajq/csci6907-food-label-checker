@@ -1,4 +1,4 @@
-﻿export type Architecture = "A" | "C";
+﻿export type Architecture = "A" | "B" | "C";
 
 export type DietaryRequirement =
   | "vegan"
@@ -20,7 +20,18 @@ export interface AnalysisResult {
   inference_time_seconds: number;
   model_id: string;
   model_revision: string;
-  details: Record<string, unknown>;
+  details: Record<string, unknown> & {
+    ocr_text?: string;
+    word_boxes?: {
+      text: string;
+      confidence: number;
+      left: number;
+      top: number;
+      width: number;
+      height: number;
+    }[];
+    error?: string | null;
+  };
 }
 
 export async function analyzeLabel(
