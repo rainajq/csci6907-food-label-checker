@@ -1,0 +1,4 @@
+dietary_requirement,macro_f1,false_suitable_rate,evaluated_count,actual_not_suitable_count,false_suitable_count
+vegan,0.415,0.0,200,96,0
+vegetarian,0.2379,0.0645,200,31,2
+gluten_free,0.3942,0.0,200,91,0
